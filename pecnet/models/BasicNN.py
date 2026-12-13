@@ -8,8 +8,6 @@ import torch.nn.init as initializers   # initialization module
 import numpy as np
 import matplotlib.pyplot as plt   # for plotting
 import seaborn as sns   # for plotting
-from pathlib import Path
-from datetime import datetime
 
 from pecnet.utils import Utility
 
@@ -70,7 +68,12 @@ class BasicNN(nn.Module):
             self.dropout_rate =0
 
             h1_hidden_units_size =int((2*input_sequence_size/3)+output_sequence_size) #The number of hidden neurons should be 2/3 the size of the input layer, plus the size of the output layer.
-            h2_hidden_units_size =int(sample_size/(8*(input_sequence_size+output_sequence_size)))-h1_hidden_units_size #A kind of heuristic formula and 8 is a scale factor, which can be changed.     
+            h2_hidden_units_size =int(sample_size/(8*(input_sequence_size+output_sequence_size)))-h1_hidden_units_size #A kind of heuristic formula and 8 is a scale factor, which can be changed.
+            if h2_hidden_units_size < 1:
+                raise ValueError(
+                    f"Heuristic sizing gives {h2_hidden_units_size} units for {sample_size} samples and "
+                    f"{input_sequence_size} inputs; set hidden_units_sizes explicitly."
+                )
             self.hidden_layer_units_sizes = [h1_hidden_units_size,h2_hidden_units_size] #There is currently no theoretical reason to use neural networks with any more than two hidden layers
         else:
             self.learning_rate = Utility.learning_rate
@@ -129,6 +132,7 @@ class BasicNN(nn.Module):
 
     def fit(self, input_values, target_values):
 
+        self.loss_log = []
         input_tensor = torch.tensor(input_values).float()
         output_tensor = torch.tensor(target_values).float()
         dataset = TensorDataset(input_tensor, output_tensor)
@@ -144,44 +148,32 @@ class BasicNN(nn.Module):
         else:
             scheduler = None
 
-        log_dir = Path(__file__).resolve().parent.parent / "logs"
-        log_dir.mkdir(parents=True, exist_ok=True)
+        for epoch in range(self.epoch_size):
+            total_loss = 0.0
+            for inputs, targets in train_loader:
 
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        log_filename = log_dir / f"{timestamp}_log.txt"
+                inputs, targets = inputs.to(self.device), targets.to(self.device)
+                predict = self.forward(inputs)
+                loss = self.loss(predict, targets)
+                loss.backward()
 
-        with open(log_filename, "w") as f:
+                self.optimizer.step()
+                if scheduler:
+                    scheduler.step()
+                self.optimizer.zero_grad()
 
-            for epoch in range(self.epoch_size):
-                total_loss = 0.0
-                for inputs, targets in train_loader:
+                total_loss += loss.item() * inputs.size(0)
 
-                    inputs, targets = inputs.to(self.device), targets.to(self.device)
-                    predict = self.forward(inputs)
-                    loss = self.loss(predict, targets)
-                    loss.backward()
+            epoch_loss = total_loss / len(dataset)
+            self.loss_log.append(epoch_loss)
 
-                    self.optimizer.step()
-                    if scheduler:
-                        scheduler.step()
-                    self.optimizer.zero_grad()
+            if epoch % 10 == 0 or epoch == self.epoch_size - 1:
+                msg = f"[{self.network_name}] Epoch {epoch + 1}/{self.epoch_size} | Loss: {epoch_loss:.6f}"
+                print(msg)
 
-                    total_loss += loss.item() * inputs.size(0)
-
-                epoch_loss = total_loss / len(dataset)
-                self.loss_log.append(epoch_loss)
-
-                if epoch % 10 == 0 or epoch == self.epoch_size - 1:
-                    msg = f"[{self.network_name}] Epoch {epoch + 1}/{self.epoch_size} | Loss: {epoch_loss:.6f}\n"
-                    print(msg.strip())
-                    f.write(msg)
-
-                if total_loss<self.learning_rate/10:
-                    print(f"Stopping early at epoch {epoch+1} due to reaching threshold loss.")
-                    break
-
-        plot_path = log_dir / f"{self.network_name}_lossplot.png"
-        self.plot_loss_curve(plot_path)
+            if total_loss<self.learning_rate/10:
+                print(f"Stopping early at epoch {epoch+1} due to reaching threshold loss.")
+                break
 
     def predict(self, X):
         

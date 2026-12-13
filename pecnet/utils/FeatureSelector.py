@@ -66,7 +66,12 @@ class FeatureSelector:
         ]
         correlations = self._compute_correlations(flattened, reference_vector)
 
-        max_idx = int(np.argmax(np.abs(correlations)))
+        finite = np.isfinite(correlations)
+        if not np.any(finite):
+            return None
+
+        correlation_scores = np.where(finite, np.abs(correlations), -np.inf)
+        max_idx = int(np.argmax(correlation_scores))
         best_corr = correlations[max_idx]
 
         if abs(best_corr) < self.threshold and not (force_include_best_if_first and not self.selected_indices):
