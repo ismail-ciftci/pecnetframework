@@ -69,10 +69,6 @@ class FinalNetwork:
         Denormalizes and unscales the predictions.
         """
         denormalization_term= DataPreprocessor().get_final_denormalization_term()
-
-        if self.mode=='test':
-            denormalization_term[-1]=DataPreprocessor().generate_final_denormalization_term_for_last_pred_element()
-            
         denormalized_preds=preds+denormalization_term
 
         if DataPreprocessor().target_normalizer:

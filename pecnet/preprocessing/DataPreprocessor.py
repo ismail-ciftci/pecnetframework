@@ -42,6 +42,7 @@ class DataPreprocessor:
             self.target_normalizer = None
 
             self._profiles = {}
+            self._target_profile = None
 
     def preprocess(self,
                    data: np.ndarray, 
@@ -82,10 +83,26 @@ class DataPreprocessor:
                 Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]: A tuple of NumPy arrays containing the processed data for training or test.
         """
 
-        #assignigs default values for mutable variables
+        # Assign default values for mutable variables. A fitted profile owns its
+        # complete preprocessing schema, so resolve it before deriving window
+        # sizes or sampling-period order.
         sampling_periods = sampling_periods or [1, 4]
         sampling_statistics = sampling_statistics or ["mean"]
         stride_val = stride if stride and stride > 1 else 1
+
+        use_profile = (profile in self._profiles) and (fit is False)
+        if use_profile:
+            pf = self._profiles[profile]
+            sampling_periods = deepcopy(pf["sampling_periods"])
+            sampling_statistics = deepcopy(pf["sampling_statistics"])
+            wavelet_type = pf["wavelet_type"]
+            sequence_size = pf["sequence_size"]
+            error_sequence_size = pf["error_sequence_size"]
+            stride_val = pf["stride"]
+            conjoincy = pf["conjoincy"]
+            target_normalization_type = pf["target_normalization_type"]
+
+        is_target_profile = self._target_profile is None or profile == self._target_profile
 
         #check if data is sufficient for processing
         sorted_sampling_periods=np.sort(sampling_periods)[::-1].tolist()
@@ -98,53 +115,42 @@ class DataPreprocessor:
         if not (0 < test_ratio < 1):
             raise ValueError("Test ratio must be between 0 and 1.")
 
-        use_profile = (profile in self._profiles) and (fit is False)
-
-        if use_profile:
-            self.reset_transient()
-            pf = self._profiles[profile]
-            wavelet_type = pf.get("wavelet_type", wavelet_type)
-            sequence_size = pf.get("sequence_size", sequence_size)
-            error_sequence_size = pf.get("error_sequence_size", error_sequence_size)
-            stride_val = pf.get("stride", stride_val)
-            required_timestamps = pf.get("required_timestamps", required_timestamps)
-            conjoincy = pf.get("conjoincy", conjoincy)
-            target_normalization_type = pf.get("target_normalization_type", target_normalization_type)
-
-        #set sequence, error sequence size and wavelet type to process later
-        self.__error_sequence_size=error_sequence_size
-        self.__sequence_size=sequence_size
-        self.__wavelet_type=wavelet_type
-        self.__required_timestamps=required_timestamps
-
-        # split
-        if self.target is None:
+        # The target establishes the active phase boundary. Inputs may use a
+        # different sampling rate/stride, but must reproduce its row counts.
+        if is_target_profile:
             data_trimmed = len(data) - required_timestamps + stride_val    # "required timestamps" for windowization, +1 or stride for adjustment.
-            self.__test_size_index = int(test_ratio * (data_trimmed /stride_val))
-        else :
-            self.__test_size_index = int(test_ratio * (len(data[:len(self.target)])))
+            test_size_index = int(test_ratio * (data_trimmed / stride_val))
+        else:
+            test_size_index = self.__test_size_index
 
-        split_idx = self.__test_size_index * stride_val
+        split_idx = test_size_index * stride_val
         train_part = data[:-split_idx]
         test_part = data[-split_idx:]
 
-        #scale the data before processing
+        # Scale the data before processing. Keep the transforms local to this
+        # call so an input profile cannot become the target transform merely
+        # because it happened to run first with a non-None transform.
+        fitted_scaler = None
+        fitted_normalizer = None
         if use_profile: # that means transform-only operation
             pf = self._profiles[profile]
 
             if pf.get("scaler", None) is not None:
 
                 self.scaler = deepcopy(pf["scaler"])
+                fitted_scaler = deepcopy(self.scaler)
                 train_part = self.scaler.scale1D(train_part)
                 test_part = self.scaler.scale1D(test_part)
-
-                if self.target_scaler is None:
-                    self.target_scaler = deepcopy(self.scaler)
+            else:
+                self.scaler = Scaler()
 
             if pf.get("normalizer", None) is not None:
                 self.normalizer = deepcopy(pf["normalizer"])
+                fitted_normalizer = deepcopy(self.normalizer)
                 train_part = self.normalizer.transform(train_part.reshape(-1, 1))
                 test_part = self.normalizer.transform(test_part.reshape(-1, 1))
+            else:
+                self.normalizer = None
 
         else:
 
@@ -152,31 +158,17 @@ class DataPreprocessor:
                 self.scaler = Scaler()
                 train_part = self.scaler.fit_scale1D(train_part, scale_factor)
                 test_part = self.scaler.scale1D(test_part)
-                if self.target_scaler is None:
-                    self.target_scaler = deepcopy(self.scaler)
+                fitted_scaler = deepcopy(self.scaler)
+            else:
+                self.scaler = Scaler()
 
             if normalization_type is None:
                 self.normalizer = None
             else:
                 self.normalizer = Normalizer(normalization_type)
-                if self.target_normalizer is None:
-                    self.target_normalizer = deepcopy(self.normalizer)
                 train_part = self.normalizer.fit_transform(train_part.reshape(-1, 1))
                 test_part = self.normalizer.transform(test_part.reshape(-1, 1))
-
-            self._profiles[profile] = {
-                "scaler": deepcopy(self.scaler) if scale_factor is not None else None,
-                "normalizer": deepcopy(self.normalizer) if normalization_type is not None else None,
-                "scale_factor": scale_factor,
-                "normalization_type": normalization_type,
-                "wavelet_type": wavelet_type,
-                "sequence_size": sequence_size,
-                "error_sequence_size": error_sequence_size,
-                "stride": stride_val,
-                "required_timestamps": required_timestamps,
-                "conjoincy": conjoincy,
-                "target_normalization_type": target_normalization_type,
-            }
+                fitted_normalizer = deepcopy(self.normalizer)
 
         # Train ve test verilerini tekrar birleştir ve full data 'yı oluştur
         data = np.concatenate([train_part, test_part])
@@ -200,37 +192,80 @@ class DataPreprocessor:
                                          wavelet_type, 
                                          required_timestamps)
 
-        #normalize y with window_mean then adjust x and y to have same length
+        # Normalize the real target rows and derive the final forecast row's
+        # denormalization level through the same selected normalization path.
+        target_data = np.append(raw_data, 0)
         if target_normalization_type == "window_mean":
-            y, mean_y = self.window_normalizer.normalize_with_prewindow(
-                raw_data, required_timestamps, step_size=self.__target_normalization_step_size)
-            y = np.array(y[required_timestamps:], dtype=np.float32)
+            normalized_y, mean_y = self.window_normalizer.normalize_with_prewindow(
+                target_data, required_timestamps, step_size=self.__target_normalization_step_size)
+            y = np.array(normalized_y[required_timestamps:-1], dtype=np.float32)
             mean_y = np.array(mean_y[required_timestamps:], dtype=np.float32)
         elif target_normalization_type == "ema":
-            y, mean_y = self.window_normalizer.normalize_with_ema(
-                raw_data, required_timestamps, step_size=self.__target_normalization_step_size)
-            y = np.array(y[required_timestamps:], dtype=np.float32)
+            normalized_y, mean_y = self.window_normalizer.normalize_with_ema(
+                target_data, required_timestamps, step_size=self.__target_normalization_step_size)
+            y = np.array(normalized_y[required_timestamps:-1], dtype=np.float32)
             mean_y = np.array(mean_y[required_timestamps:], dtype=np.float32)
         elif target_normalization_type is None:
             y = np.array(raw_data[required_timestamps:], dtype=np.float32)
-            mean_y = np.zeros_like(y)
+            mean_y = np.zeros(len(y) + 1, dtype=np.float32)
         else:
             raise ValueError(f"Unsupported target_normalization_type: {target_normalization_type}")
 
-        self.__final_y_processed=np.append(y,0).reshape(-1,1) # add a zero to the end as a placeholder for the tomorrow's prediction for alignment
-        self.__y_denormalization_term= np.append(mean_y,0).reshape(-1,1) # add a zero mean to the end as a placeholder for the tomorrow's prediction
-
-        if self.target is None:
-            self.target = self.__final_y_processed.copy()
-
-        if self.target_denormalization_term is None:
-            self.target_denormalization_term = self.__y_denormalization_term.copy()
-
-        X=np.asarray(sequences[:len(self.target)]) #includes tomorrow prediction as placeholder
+        final_y_processed = np.append(y, 0).reshape(-1, 1)
+        y_denormalization_term = mean_y.reshape(-1, 1)
+        X = np.asarray(sequences)
 
         #split train and test data
-        X_train, X_test = X[:-self.__test_size_index], X[-self.__test_size_index:]
-        y_train, y_test = self.__final_y_processed[:-self.__test_size_index], self.__final_y_processed[-self.__test_size_index:]
+        X_train, X_test = X[:-test_size_index], X[-test_size_index:]
+        y_train, y_test = final_y_processed[:-test_size_index], final_y_processed[-test_size_index:]
+
+        if is_target_profile:
+            if len(X) != len(final_y_processed):
+                raise ValueError(
+                    f"Profile '{profile}' produced {len(X)} feature rows, but its target "
+                    f"contains {len(final_y_processed)} rows."
+                )
+
+            self._target_profile = profile
+            self.__error_sequence_size = error_sequence_size
+            self.__sequence_size = sequence_size
+            self.__wavelet_type = wavelet_type
+            self.__required_timestamps = required_timestamps
+            self.__test_size_index = test_size_index
+            self.__final_y_processed = final_y_processed
+            self.__y_denormalization_term = y_denormalization_term
+            self.target = final_y_processed.copy()
+            self.target_denormalization_term = y_denormalization_term.copy()
+            self.target_scaler = deepcopy(fitted_scaler)
+            self.target_normalizer = deepcopy(fitted_normalizer)
+        else:
+            expected_total = len(self.target)
+            expected_train = expected_total - self.__test_size_index
+            expected_test = self.__test_size_index
+            if (len(X), len(X_train), len(X_test)) != (expected_total, expected_train, expected_test):
+                raise ValueError(
+                    f"Profile '{profile}' produced row counts total/train/test="
+                    f"{len(X)}/{len(X_train)}/{len(X_test)}; expected "
+                    f"{expected_total}/{expected_train}/{expected_test} from target profile "
+                    f"'{self._target_profile}'."
+                )
+
+        if not use_profile:
+            self._profiles[profile] = {
+                "scaler": deepcopy(fitted_scaler),
+                "normalizer": deepcopy(fitted_normalizer),
+                "scale_factor": scale_factor,
+                "normalization_type": normalization_type,
+                "sampling_periods": deepcopy(sampling_periods),
+                "sampling_statistics": deepcopy(sampling_statistics),
+                "wavelet_type": wavelet_type,
+                "sequence_size": sequence_size,
+                "error_sequence_size": error_sequence_size,
+                "stride": stride_val,
+                "required_timestamps": required_timestamps,
+                "conjoincy": conjoincy,
+                "target_normalization_type": target_normalization_type,
+            }
 
         return X_train,X_test,y_train,y_test # only main (first) network's y can be used directly as target.
 
@@ -561,13 +596,6 @@ class DataPreprocessor:
         else:  
             return self.target_denormalization_term[-self.__test_size_index+self.__error_sequence_size:]
    
-    def generate_final_denormalization_term_for_last_pred_element(self):
-        
-        raw_targets=self.target+self.target_denormalization_term
-        norm_term=np.mean(raw_targets[-(self.__required_timestamps+self.__target_normalization_step_size):-self.__target_normalization_step_size].flatten())
-        
-        return norm_term.reshape(-1,1)
-
     def switch_mode(self,mode):
         self.mode=mode
 
@@ -596,6 +624,7 @@ class DataPreprocessor:
         self.target_normalizer = None
 
         self._profiles = {}
+        self._target_profile = None
 
     def reset_transient(self):
 
