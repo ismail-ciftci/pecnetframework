@@ -51,6 +51,9 @@ class PecnetBuilder:
         The final network is responsible for generating the final predictions based on all
         previous predictions.
         """
+        if self.pecnet.error_network is None:
+            raise ValueError("Add the error network before adding the final network.")
+
         self.pecnet.final_network = FinalNetwork(self.pecnet.get_all_preds())
         return self
 
@@ -60,6 +63,9 @@ class PecnetBuilder:
         The error network is used  after a variable network for calculating and compensating the errors in the predictions.
         It automatically gets the shifted compensated errors as input and tries to predict errors of errors
         """
+        if not self.pecnet.variable_networks:
+            raise ValueError("Add at least one variable network before adding the error network.")
+
         self.pecnet.error_network = ErrorNetwork(self.pecnet.get_shifted_compensated_errors(),
                                                  self.pecnet.get_last_compensated_predictions())
         return self

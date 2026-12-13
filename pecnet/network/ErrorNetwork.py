@@ -15,7 +15,7 @@ class ErrorNetwork:
         mode (str): The operational mode of the network, either 'train' or 'test'.
         __error_predictions (numpy.ndarray): Stores the error predictions of the error network.
         __compensated_error_predictions (numpy.ndarray): Stores the compensated error predictions.
-        __target_values (numpy.ndarray): Stores the errors of errors
+        __target_values (numpy.ndarray): Stores what remains of the error target after prediction.
 
     Methods:
         __init__: Initializes the ErrorNetwork instance.
@@ -23,7 +23,7 @@ class ErrorNetwork:
         __add_error_network: Adds an error correction network and performs the necessary train or test operations.
         get_error_predictions: Returns the error predictions of the error network.
         get_compensated_error_predictions: Returns the compensated error predictions.
-        get_target_values: Returns the errors of errors.
+        get_target_values: Returns what remains of the error target after prediction.
         switch_mode: Switches between 'train' and 'test' modes.
     """
 
@@ -71,7 +71,7 @@ class ErrorNetwork:
                                                           trained on the preprocessed data or an existing
                                                           model is loaded from the list of models.
                                                           (Theoretically, there can be multiple error networks in the cascaded network)
-            3. Error Correction Computation: Calculates the error predictions, errors of errors and compensated error predictions.
+            3. Error Correction Computation: Calculates the error predictions, remaining errors and compensated error predictions.
               
         """
 
@@ -81,7 +81,7 @@ class ErrorNetwork:
         err_comp_preds=compensated_preds-err_preds
 
         if self.mode == 'train':
-            err_error = err_preds - y
+            err_error = y - err_preds
         else:
             err_error = np.zeros_like(err_preds) # just a zero placeholder
 
@@ -91,7 +91,7 @@ class ErrorNetwork:
         return self.__error_predictions                 
     def get_compensated_error_predictions(self):        #returns compensated error predictions of error network.
         return self.__compensated_error_predictions     
-    def get_target_values(self):                        #returns errors of errors.  
-        return self.__target_values 
+    def get_target_values(self):                        # returns the remaining error target
+        return self.__target_values
     def switch_mode(self,mode):
         self.mode=mode                         

@@ -67,12 +67,13 @@ class Pecnet:
 
     def get_shifted_compensated_errors(self):
         """
-        Adjusts timestamps of compensated errors to be used in error network.
+        Returns the running prediction minus the true target for the error network.
         
         Returns: 
             List[float] : Errors aligned in time w.r.t other inputs Final Network.
         """
-        return self.variable_networks[-1].get_compensated_errors()
+        true_target = self.variable_networks[0].get_first_target_values()
+        return self.variable_networks[-1].get_last_compensated_predictions() - true_target
     
     def get_last_compensated_predictions(self):
         """
@@ -114,6 +115,12 @@ class Pecnet:
         Returns:
             np.ndarray: final predictions of the pecnet model.
         """
+
+        if len(test_inputs) != len(self.variable_networks):
+            raise ValueError(
+                f"predict() got {len(test_inputs)} test inputs but the model has "
+                f"{len(self.variable_networks)} variable networks."
+            )
 
         #switches mode to test, so that it can be used for prediction
         self.switch_mode("test")

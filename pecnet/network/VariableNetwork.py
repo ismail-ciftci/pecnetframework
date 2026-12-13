@@ -23,8 +23,8 @@ class VariableNetwork():
         models (list): A list to store instances of the BasicNN of each cascaded network.
         mode (str): The operational mode of the network, either 'train' or 'test'.
         __predictions (list): A list of predictions from each cascaded network.
-        __target_values (list): A list of error values (first is ground truth) as target values for each cascaded network.
-        __compensated_predictions (list): A list of compensated predictions after each network.
+        __target_values (list): A list whose first value is the supplied target and whose later values are what the running prediction still misses.
+        __compensated_predictions (list): A list of running predictions, formed by adding each stage prediction.
         __model_index (int): Index to track the current model inside the cascaded networks.
         __is_network_initialized (bool): Flag indicating if any network has been initialized.
 
@@ -36,30 +36,32 @@ class VariableNetwork():
         get_compensated_errors: Returns the compensated errors for the error network.
         get_last_compensated_predictions: Returns the last set of compensated predictions.
         get_predictions: Returns all predictions from the cascaded networks inside Variable Network.
-        get_Last_target_values: Returns the last set of target values (errors) for next network.
+        get_Last_target_values: Returns what the running prediction still misses for the next network.
         switch_mode: Switches between 'train' and 'test' modes.
     """
 
     variable_net_counter = 0  # for logging
 
-    def __init__(self, X_bands,y_band, is_primary_network=False, pre_comp_preds=[]):
+    def __init__(self, X_bands, y_band, is_primary_network=False, pre_comp_preds=None):
         self.__is_primary_network = is_primary_network        # is it first(root-level) nn or not?
         self.__is_hierarchy_started = not is_primary_network  # is any (first) cascaded network initialized yet?
         self.models = []     # List to store model instances
         self.mode = 'train'  # Default mode is train
         self.__model_index = 0 # index of the models in current Variable Network
+        self.__active_band_positions = []
 
         self.network_name = f"Variable_{VariableNetwork.variable_net_counter}_Network"
         VariableNetwork.variable_net_counter += 1
 
         self.init_network(X_bands, y_band, pre_comp_preds)
 
-    def init_network(self, X_bands, y_band, pre_comp_preds=[]):
+    def init_network(self, X_bands, y_band, pre_comp_preds=None):
 
         if X_bands.ndim!=4 or y_band.ndim!=2:
             raise ValueError("x should be 4D array, y should be 2D array. Please reshape them before proceeding.")
 
-        data_length,frequencies,statistics,sequences=X_bands.shape
+        _, frequencies, statistics, _ = X_bands.shape
+        pre_comp_preds = [] if pre_comp_preds is None else pre_comp_preds
 
         self.__predictions=[]                  # predictions at Index 0 are target value predictions, others are error predictions
         self.__target_values=[]                # labeled data and train errors of each cascaded network.Index 0 will keep actual data.Others will be the errors.
@@ -69,21 +71,27 @@ class VariableNetwork():
         self.__target_values.append(y_band)
         self.__compensated_predictions.append(pre_comp_preds)
 
-        for frequency in range(frequencies):
-            for statistic in range(statistics):
+        if self.mode == 'train':
+            self.__active_band_positions = []
+            for frequency in range(frequencies):
+                for statistic in range(statistics):
+                    cascad_data_x = X_bands[:, frequency, statistic, :]
+                    if np.all(cascad_data_x == 0): # all values will be 0 for frequency=1 and statistic="std"
+                        continue
+                    self.__active_band_positions.append((frequency, statistic))
+        elif self.mode != 'test':
+            raise ValueError("Unknown mode '{}'".format(self.mode))
 
-                cascad_data_x=X_bands[:,frequency,statistic,:]
+        for frequency, statistic in self.__active_band_positions:
+            cascad_data_x = X_bands[:, frequency, statistic, :]
 
-                if np.all(cascad_data_x == 0): # all values will be 0 for frequency=1 and statistic="std"
-                    continue;
+            print("Mode: ", self.mode, " Cascaded Neural Network for frequency {} and statistic {} is working...\n".format(frequency,statistic))
 
-                print("Mode: ", self.mode, " Cascaded Neural Network for frequency {} and statistic {} is working...\n".format(frequency,statistic))
+            preds,errors,compensated_preds=self.__add_cascaded_network(cascad_data_x,self.__target_values[-1])
 
-                preds,errors,compensated_preds=self.__add_cascaded_network(cascad_data_x,self.__target_values[-1])
-
-                self.__predictions.append(preds)
-                self.__target_values.append(errors)
-                self.__compensated_predictions.append(compensated_preds)
+            self.__predictions.append(preds)
+            self.__target_values.append(errors)
+            self.__compensated_predictions.append(compensated_preds)
 
                 
     def __add_cascaded_network(self, x,y): # x,y are 2D numpy arrays.
@@ -107,27 +115,23 @@ class VariableNetwork():
         self.__model_index += 1
 
         if not self.__is_hierarchy_started:
-            
-            cascad_comp_pred=cascad_pred
+            cascad_comp_pred = cascad_pred
+            self.__is_hierarchy_started = True
+        else:
+            cascad_comp_pred = self.__compensated_predictions[-1] + cascad_pred
 
-            if self.mode == 'train':
-                cascad_err = cascad_pred - y
-            elif self.mode == 'test':
-                cascad_err = np.zeros_like(cascad_pred) # there is no error in test mode.
-            else:
-                raise ValueError("Unknown mode '{}'".format(self.mode))
-
-            self.__is_hierarchy_started=True
-            return cascad_pred,cascad_err,cascad_comp_pred      
-    
-        cascad_comp_pred=self.__compensated_predictions[-1]-cascad_pred
-        cascad_err = cascad_pred - self.__target_values[-1] if self.mode == 'train' else np.zeros_like(cascad_pred)
+        if self.mode == 'train':
+            cascad_err = y - cascad_pred
+        elif self.mode == 'test':
+            cascad_err = np.zeros_like(cascad_pred) # there is no error in test mode.
+        else:
+            raise ValueError("Unknown mode '{}'".format(self.mode))
 
         return cascad_pred,cascad_err,cascad_comp_pred
 
     def get_compensated_errors(self):
         """
-        Returns the compensated errors for the error network. ----> compensated_train-y_train
+        Returns the running prediction minus the target initially given to this variable network.
         """
 
         return self.__compensated_predictions[-1]-self.__target_values[0]     
@@ -137,6 +141,10 @@ class VariableNetwork():
         Returns the last compensated predictions for the next network.
         """
         return self.__compensated_predictions[-1]                             
+
+    def get_first_target_values(self):
+        """Returns the target initially supplied to this variable network."""
+        return self.__target_values[0]
     
     def get_predictions(self):
         """
@@ -146,7 +154,7 @@ class VariableNetwork():
 
     def get_Last_target_values(self):
         """
-        Returns last error target values (errors of errors) for next variable network with escaping error network.
+        Returns what the running prediction still misses for the next variable network.
         """
         return self.__target_values[-1]
 
