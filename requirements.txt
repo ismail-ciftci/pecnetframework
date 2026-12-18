@@ -5,4 +5,3 @@ pywavelets
 scikit-learn
 seaborn
 torch
-yfinance

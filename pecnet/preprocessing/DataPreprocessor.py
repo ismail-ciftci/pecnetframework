@@ -45,7 +45,7 @@ class DataPreprocessor:
 
     def preprocess(self,
                    data: np.ndarray, 
-                   sampling_periods:List[int] = None,
+                   sampling_periods:List[float] = None,
                    stride : int = None,
                    sampling_statistics:List[str] = None,
                    sequence_size:int = 4, 
@@ -66,7 +66,7 @@ class DataPreprocessor:
 
             Args:
                 data (np.ndarray): The data to be processed, as a NumPy array.
-                sampling_periods (List[int], optional): List of sampling periods. Defaults to [1, 4].
+                sampling_periods (List[float], optional): List of sampling periods: whole periods, or a half period such as 22.5 with conjoincy=False. Defaults to [1, 4].
                 stride (int): sequence jump size while downsampling.
                 sampling_statistics (List[str], optional): List of sampling statistics to be calculated, like 'mean'. Defaults to ["mean"].
                 sequence_size (int, optional): The size of the sequence for processing. Defaults to 4.
@@ -74,7 +74,7 @@ class DataPreprocessor:
                 wavelet_type (str, optional): Type of the wavelet to be used. Defaults to "haar".
                 scale_factor (float, optional): Scaling factor. Defaults to None.
                 normalization_type (str, optional): Normalization type like min-max, standard. Defaults to None.
-                target_normalization_type (str, optional): Target normalization type like window-mean, ema. Defaults to window-mean.
+                target_normalization_type (str, optional): Target normalization type: "window_mean", "ema" or None. Defaults to "window_mean".
                 conjoincy (bool, optional): Conjunct or not. Defaults to False. It defines the way of divide-slide operation on the data.
                 test_ratio (float, optional): The ratio of the test data. Defaults to 0.2.
 
@@ -242,7 +242,7 @@ class DataPreprocessor:
             errors (np.ndarray): Transferred compensated errors.
         
         Returns:
-            List[np.ndarray]: error values as x,y and denormalization term.
+            List[np.ndarray]: error values as x and y.
         """
 
         # windowization
@@ -250,7 +250,7 @@ class DataPreprocessor:
 
         # normalized and wavelet transformed X, shifted 1 step back
         X=windowed_errors[:-1]
-        X=self.window_normalizer.fit_transform(X) # X will be training or test set not whole.So it is secure to do so.
+        X=X-np.mean(X,axis=1,keepdims=True) # each row loses its own mean
         X_errors=np.apply_along_axis(self._calculate_dwt, 1, X.copy(),wavelet_type=self.__wavelet_type).astype(np.float32)
 
         # y will be kept same as before
@@ -314,7 +314,7 @@ class DataPreprocessor:
                     groups_stats = np.array(groups_stats[-sequence_size:])
 
                     # normalization
-                    normalized_groups= self.mean_normalizer.fit_transform(groups_stats)
+                    normalized_groups= groups_stats - np.mean(groups_stats) # each window loses its own mean
                     
                     # wavelet transform
                     wavelet_coeffs=self._calculate_dwt(normalized_groups, wavelet_type)
@@ -367,15 +367,12 @@ class DataPreprocessor:
 
                     # window sequences
                     groups = sliding_windows[i:i+sequence_size]
-                
-                    # calculate statistics for each group
-                    groups_stats = [self._calculate_statistics(group, stat) for group in groups]
 
-                    # trim the groups with the sequence size
-                    groups_stats = np.array(groups_stats[-sequence_size:])
+                    # calculate statistics for each group
+                    groups_stats = np.array([self._calculate_statistics(group, stat) for group in groups])
 
                     # normalization
-                    normalized_groups= self.mean_normalizer.fit_transform(groups_stats)
+                    normalized_groups= groups_stats - np.mean(groups_stats) # each window loses its own mean
                     
                     # wavelet transform
                     wavelet_coeffs=self._calculate_dwt(normalized_groups, wavelet_type)
@@ -387,7 +384,7 @@ class DataPreprocessor:
             sequences.append(stat_sequences)   
 
         sequences = np.array(sequences)
-        sequences=sequences.transpose(2, 0, 1, 3) #axes were adjusted same as build_windows method
+        sequences=sequences.transpose(2, 0, 1, 3) #axes: rows, periods, statistics, coefficients
         return sequences
 
     def build_windows(self,values: Sequence[float], window_length: int, stride: int = None) -> np.ndarray:
@@ -439,8 +436,7 @@ class DataPreprocessor:
         Builds sampling groups from a 2D windowed data array based on the given sampling period.
 
         This function emulates the original behavior:
-        - It collects backward groups of size `sampling_period`,
-        - If a remaining group exists that doesn't fill the full window, it replaces the last group with it,
+        - It collects backward groups of size `sampling_period`; the last group holds any remainder,
         - Finally, it reverses the list to maintain chronological order.
 
         Args:
@@ -470,11 +466,6 @@ class DataPreprocessor:
             if isinstance(sampling_period, float):
                 use_ceil = not use_ceil  # alternate between ceil and floor
 
-        # Replace last group with remainder if needed
-        remainder_size = len(data) % sampling_period
-        if remainder_size > 0:
-            groups[-1] = data[:remainder_size]
-
         # Reverse to restore chronological order
         groups.reverse()
 
@@ -498,15 +489,15 @@ class DataPreprocessor:
         data = pd.Series(data.flatten())
         
         if statistics_to_calculate == "mean":
-            return np.nanmean(data, axis=0)
+            return np.mean(data.to_numpy())
         elif statistics_to_calculate == "std":
-            return np.nanstd(data, axis=0)
+            return np.std(data.to_numpy())
         elif statistics_to_calculate == "max":
-            return np.nanmax(data, axis=0)
+            return np.max(data.to_numpy())
         elif statistics_to_calculate == "min":
-            return np.nanmin(data, axis=0)
+            return np.min(data.to_numpy())
         elif statistics_to_calculate == "median":
-            return np.nanmedian(data, axis=0)
+            return np.median(data.to_numpy())
         elif statistics_to_calculate == "mode":
             return data.mode()[0]
         elif statistics_to_calculate == "count":
@@ -533,14 +524,14 @@ class DataPreprocessor:
                 List[float]: The coefficients of the discrete wavelet transform of the given array except first coefficient.
         """
 
-        coeffs = wavedec(array, wavelet_type, mode="zero", level=level)      #default mode="zero"
+        coeffs = wavedec(array, wavelet_type, mode="zero", level=level)      #zero padding, not the PyWavelets default "symmetric"
        
         return np.concatenate(coeffs)[1:]
     
     def get_error_sequence_size(self):
         return self.__error_sequence_size
     
-    def get_final_y_processed(self):
+    def get_final_target(self):
         """
         Returns: time shifted and size-trimmed y values for test and train data
         """

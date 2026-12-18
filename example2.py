@@ -1,20 +1,23 @@
 from pecnet.utils import Utility
-from pecnet.preprocessing import *
+from pecnet.preprocessing import DataPreprocessor
 from pecnet.network import PecnetBuilder
-import yfinance as yf
+from pathlib import Path
+import pandas as pd
 
 """A multivariate script example for pecnet framework with APPLE stock data"""
 
-def get_stock_data(ticker, start_date, end_date):
-    data = yf.download(ticker, start=start_date, end=end_date,auto_adjust=False)
-    data.index.name = "Date"
-    data.columns = data.columns.droplevel('Ticker')
-    return data
+def get_stock_data(name):
+    # daily data from 2020-01-02 to 2024-12-31, bundled with the package
+    path = Path(__file__).parent / "pecnet" / "example_datasets" / name
+    return pd.read_csv(path, index_col="Date", parse_dates=True)
 
 if __name__ == '__main__':
 
-    stock_dataframe=get_stock_data('AAPL','2020-01-01','2025-01-02')
-    nasdaq100_dataframe=get_stock_data('^NDX','2020-01-01','2025-01-02')
+    # starts a new model: clears the preprocessing state of any earlier one
+    DataPreprocessor().reset()
+
+    stock_dataframe=get_stock_data('aapl_daily_2020_2024.csv')
+    nasdaq100_dataframe=get_stock_data('nasdaq100_daily_2020_2024.csv')
 
     aapl_timestamps,aapl=Utility.dataframe_to_dict(stock_dataframe,time_column='Date')
     _, nasdaq100index = Utility.dataframe_to_dict(nasdaq100_dataframe, time_column='Date')

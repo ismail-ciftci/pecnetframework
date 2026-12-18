@@ -1,9 +1,12 @@
 from pecnet.utils import Utility
-from pecnet.preprocessing import *
+from pecnet.preprocessing import DataPreprocessor
 from pecnet.network import PecnetBuilder
+from pathlib import Path
+import numpy as np
+import pandas as pd
 
-# Load data
-df = pd.read_csv("pecnet/example_datasets/5G_ProcessedData.csv")
+# The data file is not distributed; place it here to run this template.
+data_path = Path(__file__).parent / "pecnet" / "example_datasets" / "5G_ProcessedData.csv"
 
 # Define columns to process
 columns_to_process = [
@@ -17,10 +20,17 @@ target_column = 'Easting'
 
 if __name__ == '__main__':
 
+    # starts a new model: clears the preprocessing state of any earlier one
+    DataPreprocessor().reset()
+
+    # Load data, dropping incomplete rows once for all used columns, so that every series keeps the same rows
+    df = pd.read_csv(data_path)
+    df = df.dropna(subset=[target_column] + columns_to_process).reset_index(drop=True)
+
     preprocessed_inputs_train=[]
     preprocessed_inputs_test=[]
 
-    target_series = np.array(df[target_column].dropna().values)
+    target_series = np.array(df[target_column].values)
 
     # Preprocess target first → this will define first network
     X_train_0, X_test_0, y_train, y_test = DataPreprocessor().preprocess(
@@ -43,7 +53,7 @@ if __name__ == '__main__':
 
     for col in columns_to_process:
 
-        series = np.array(df[col].dropna().values)
+        series = np.array(df[col].values)
         X_train, X_test, _, _ = DataPreprocessor().preprocess(
             data=series,
             sampling_periods=[1,2,3],

@@ -1,10 +1,13 @@
 from pecnet.utils import Utility
-from pecnet.preprocessing import *
+from pecnet.preprocessing import DataPreprocessor
 from pecnet.network import PecnetBuilder
 from pecnet.utils import FeatureSelector
+from pathlib import Path
+import numpy as np
+import pandas as pd
 
-# Load data
-df = pd.read_csv("pecnet/example_datasets/5G_ProcessedData.csv")
+# The data file is not distributed; place it here to run this template.
+data_path = Path(__file__).parent / "pecnet" / "example_datasets" / "5G_ProcessedData.csv"
 
 # Define columns to process
 feature_columns = [
@@ -18,7 +21,14 @@ target_column = 'Northing'
 
 if __name__ == '__main__':
 
-    target_series = np.array(df[target_column].dropna().values)
+    # starts a new model: clears the preprocessing state of any earlier one
+    DataPreprocessor().reset()
+
+    # Load data, dropping incomplete rows once for all used columns, so that every series keeps the same rows
+    df = pd.read_csv(data_path)
+    df = df.dropna(subset=[target_column] + feature_columns).reset_index(drop=True)
+
+    target_series = np.array(df[target_column].values)
 
     # Preprocess target first
     X_train_0, X_test_0, y_train, y_test = DataPreprocessor().preprocess(
@@ -42,7 +52,7 @@ if __name__ == '__main__':
 
     for col in feature_columns:
 
-        series = np.array(df[col].dropna().values)
+        series = np.array(df[col].values)
 
         X_train, X_test, _, _ = DataPreprocessor().preprocess(
             data=series,
@@ -84,28 +94,26 @@ if __name__ == '__main__':
 
     total_columns=[target_column]+feature_columns
     target_reference = y_train  # initial reference is the target itself
-    initial_network_setting = True
 
     while True:
-        idx = selector.select_next(candidate_X_train, target_reference, force_include_best_if_first=initial_network_setting)
+        # the selector forces its best candidate only while nothing is selected yet
+        idx = selector.select_next(candidate_X_train, target_reference, force_include_best_if_first=True)
         if idx is None:
             print("No more features passed correlation threshold.")
             break
 
-        pecnet.add_variable_network(candidate_X_train[idx], y_train if initial_network_setting else target_reference)
+        pecnet.add_variable_network(candidate_X_train[idx], target_reference)
         print(f"Added feature: {total_columns[idx]} | corr: {selector.get_last_corr_score():.3f}")
 
         target_reference = pecnet.pecnet.get_target_values_for_current_variable_network()
-        initial_network_setting = False
 
     # Add ErrorNetwork and FinalNetwork
     pecnet = (pecnet.add_error_network()
                     .add_final_network()
                     .build())
 
-    # Select test features in same order
-    selected_X_test = [candidate_X_test[i] for i in selector.selected_indices]
-    test_inputs = [X_test_0] + selected_X_test
+    # Test inputs in the order the networks were added: one per selected candidate
+    test_inputs = [candidate_X_test[i] for i in selector.selected_indices]
 
     # Predictions for test set
     preds = pecnet.predict(*test_inputs, test_target=y_test)

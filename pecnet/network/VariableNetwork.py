@@ -26,7 +26,7 @@ class VariableNetwork():
         __target_values (list): A list of error values (first is ground truth) as target values for each cascaded network.
         __compensated_predictions (list): A list of compensated predictions after each network.
         __model_index (int): Index to track the current model inside the cascaded networks.
-        __is_network_initialized (bool): Flag indicating if any network has been initialized.
+        __is_hierarchy_started (bool): Flag indicating if any cascaded network has been initialized.
 
     Methods:
         __init__: Initializes the VariableNetwork instance and calls init_network with input and output data.
@@ -62,7 +62,7 @@ class VariableNetwork():
         data_length,frequencies,statistics,sequences=X_bands.shape
 
         self.__predictions=[]                  # predictions at Index 0 are target value predictions, others are error predictions
-        self.__target_values=[]                # labeled data and train errors of each cascaded network.Index 0 will keep actual data.Others will be the errors.
+        self.__target_values=[]                # labeled data and train errors of each cascaded network. Index 0 keeps the target given to this variable network (the actual data only for the first variable network). Others will be the errors.
         self.__compensated_predictions=[]      # compensated predictions after each cascaded network
 
         self.__model_index = 0

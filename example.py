@@ -1,10 +1,13 @@
 from pecnet.utils import Utility
-from pecnet.preprocessing import *
+from pecnet.preprocessing import DataPreprocessor
 from pecnet.network import PecnetBuilder
 
 """A script example for pecnet framework."""
 
 if __name__=='__main__':
+
+    # starts a new model: clears the preprocessing state of any earlier one
+    DataPreprocessor().reset()
 
     # loads default example dataset and plots it, close the plot and go on.
 
@@ -31,7 +34,9 @@ if __name__=='__main__':
                                                                 normalization_type=None, #standard,minmax etc.
                                                                 target_normalization_type="window_mean",
                                                                 conjoincy=True,
-                                                                test_ratio=0.05)
+                                                                test_ratio=0.05,
+                                                                profile="target",
+                                                                fit=True)
 
     # set seed for all components for reproducibility
     Utility.set_seed(42)
@@ -45,7 +50,7 @@ if __name__=='__main__':
     # 3-)batch_size is square root of sample size
     # 4-)The number of hidden neurons in first layer is 2/3 the size of the input layer, plus the size of the output layer.
     # 5-)The number of hidden neurons in second layer is :
-    # (sample_size/8*(input_sequence_size+output_sequence_size))-first_layer size and 8 is a scale factor, which can be changed.
+    # sample_size/(8*(input_sequence_size+output_sequence_size))-first_layer size and 8 is a scale factor, which can be changed.
     # There are 2 hidden layers in total. Because, there is currently no theoretical reason to use neural networks with any more than two hidden layers
     # or you can set hyperparameters manually by using Utility.set_hyperparameters() like below.
 

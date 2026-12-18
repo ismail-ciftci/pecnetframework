@@ -37,7 +37,7 @@ class Utility:
         3-)batch_size is square root of sample size
         4-)The number of hidden neurons in first layer is 2/3 the size of the input layer, plus the size of the output layer.
         5-)The number of hidden neurons in second layer is :
-        (sample_size/8*(input_sequence_size+output_sequence_size))-first_layer size and 8 is a scale factor, which can be changed.
+        sample_size/(8*(input_sequence_size+output_sequence_size))-first_layer size and 8 is a scale factor, which can be changed.
         There are 2 hidden layers in total. Because, there is currently no theoretical reason to use neural networks with any more than two hidden layers
         """
         Utility.heuristic=heuristic
@@ -167,10 +167,10 @@ class Utility:
 
     @staticmethod
     def convert_diffs_to_origin(difference_series, initial_value):
-        # Initialize the original series with the first element as 0
+        # Initialize the original series with the initial value
         original_series = [initial_value]
-        
-        # Calculate the cumulative sum to obtain the original series
+
+        # Add each difference to the previous reconstructed value
         for i in range(1, len(difference_series)):
             original_value = original_series[i - 1] + difference_series[i]
             original_series.append(original_value)
@@ -182,7 +182,7 @@ class Utility:
 
         original_series = []
         
-        # Calculate the cumulative sum to obtain the original series
+        # Add each predicted difference to the real value one step back
         for i in range(0, len(preds)):
             original_value = preds[i] + reals[i]
             original_series.append(original_value)
@@ -200,8 +200,8 @@ class Utility:
         time_column (str): The name of the time or date column.
 
         Returns:
-        dict: A dictionary with keys as column names and values as NumPy arrays.
         np.ndarray: A NumPy array containing time or date values.
+        dict: A dictionary with keys as column names and values as NumPy arrays.
         """
         if time_column in dataframe.columns:
             time_values = dataframe.pop(time_column).to_numpy()

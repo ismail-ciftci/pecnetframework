@@ -72,11 +72,7 @@ class WindowNormalizer:
         for i in range(len(data)):
 
                 start_index = max(0, i - window_length-step_size+1)
-
-                if window_length+step_size-1 > i:
-                    end_index=i-step_size+1
-                else:
-                    end_index = start_index+window_length
+                end_index = i-step_size+1
 
                 if start_index >= end_index:
                     window_mean=0

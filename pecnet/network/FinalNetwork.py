@@ -40,7 +40,7 @@ class FinalNetwork:
 
         print("Mode: ", self.mode, " Final Network is working... \n")
 
-        preds=self.__add_final_network(all_cascaded_predictions,DataPreprocessor().get_final_y_processed())
+        preds=self.__add_final_network(all_cascaded_predictions,DataPreprocessor().get_final_target())
         self.__final_predictions=self.__generate_final_preds(preds)
              
     def __add_final_network(self, x,y): # x,y are 2D numpy arrays.  

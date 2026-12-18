@@ -8,7 +8,7 @@ from pecnet.network.VariableNetwork import VariableNetwork
 class ErrorNetwork:
     """
     This class represents the Pecnet Model's Error Network, which is part of a larger predictive model. Its main function
-    is to predict errors in a previous prediction layer, and then provide corrected predictions to the Final Network.
+    is to predict errors in a previous prediction layer, and then provide its error predictions to the Final Network.
 
     Attributes:
         models (list): A list to store instances of the predictive models for test phase.

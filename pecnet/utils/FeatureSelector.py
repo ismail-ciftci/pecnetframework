@@ -16,15 +16,15 @@ class FeatureSelector:
         self.last_correlation = None
         self.correlation_log = []  # list of (selected_index, correlation)
 
-    def _flatten(self, feature_array):
+    def _first_coefficient(self, feature_array):
         """
-        Flattens the feature arrays by taking the last time step (most recent) across all samples.
+        Takes, for every sample, the first coefficient of the first statistic of the longest period's band.
 
         Args:
-            feature_array (np.ndarray): Feature array of shape (n_samples, ..., time)
+            feature_array (np.ndarray): Feature array of shape (n_samples, periods, statistics, coefficients)
 
         Returns:
-            np.ndarray: Flattened array of shape (n_samples,)
+            np.ndarray: Array of shape (n_samples,)
         """
         return feature_array.reshape(feature_array.shape[0], -1)[:, 0] #low frequency component
 
@@ -62,7 +62,7 @@ class FeatureSelector:
             return None
 
         flattened = [
-            self._flatten(feature_list[i]) for i in candidates
+            self._first_coefficient(feature_list[i]) for i in candidates
         ]
         correlations = self._compute_correlations(flattened, reference_vector)
 
